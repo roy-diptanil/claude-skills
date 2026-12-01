@@ -1,0 +1,13 @@
+{
+  "name": "claude-skills",
+  "owner": { "name": "Diptanil Roy" },
+  "metadata": { "description": "Claude Code skills and plugins" },
+  "plugins": [
+    {
+      "name": "doc-review",
+      "source": "./plugins/doc-review",
+      "description": "Share a notebook or HTML doc at ip:port for shared commenting; readers click Finish review and Claude files each round to an inbox and addresses it on request.",
+      "version": "0.1.0"
+    }
+  ]
+}

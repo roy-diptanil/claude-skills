@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+# review data written next to a doc while testing
+*.review.json
+*.readers.json
+*.review_inbox.md
+review_server_*.log
