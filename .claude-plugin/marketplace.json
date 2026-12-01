@@ -1,13 +1,13 @@
 {
   "name": "claude-skills",
   "owner": { "name": "Diptanil Roy" },
-  "metadata": { "description": "Claude Code skills and plugins" },
+  "metadata": { "description": "Agent skills, packaged as Claude Code plugins" },
   "plugins": [
     {
       "name": "doc-review",
       "source": "./plugins/doc-review",
-      "description": "Share a notebook or HTML doc at ip:port for shared commenting; readers click Finish review and Claude files each round to an inbox and addresses it on request.",
-      "version": "0.1.0"
+      "description": "Share a notebook or HTML doc at ip:port for shared commenting; readers click Finish review and your coding agent (any agent) files each round to an inbox and addresses it on request.",
+      "version": "0.2.0"
     }
   ]
 }

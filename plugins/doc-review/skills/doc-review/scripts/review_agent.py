@@ -5,13 +5,15 @@
     python review_agent.py inbox             # rounds received but not yet addressed
     python review_agent.py show [N]          # digest of round N (default: oldest not addressed)
     python review_agent.py start N           # mark round N in progress
-    python review_agent.py reply ID -        # reply to thread ID as claude; text from stdin (or as an argument)
+    python review_agent.py reply ID -        # reply to thread ID as the agent; text from stdin (or as an argument)
     python review_agent.py done N -          # mark round N addressed with a summary (stdin or argument)
     python review_agent.py status            # all rounds + unsent activity
     python review_agent.py readers           # who opened the page (self-reported name, reader id, IP, loads, active time)
 
 --url defaults to $REVIEW_URL or http://127.0.0.1:8790 (--port N is a shortcut for http://127.0.0.1:N).
---inbox defaults to <doc name>.review_inbox.md in the current directory. Stdlib only.
+--inbox defaults to <doc name>.review_inbox.md in the current directory.
+--as sets the name replies are shown under (default $REVIEW_AGENT_NAME or "agent"), e.g. --as claude or --as codex.
+Stdlib only; any coding agent (or a person) can run it.
 """
 from __future__ import annotations
 
@@ -79,6 +81,8 @@ def main() -> None:
     ap.add_argument("--url", default=os.environ.get("REVIEW_URL", "http://127.0.0.1:8790"))
     ap.add_argument("--port", type=int, help="shortcut for --url http://127.0.0.1:PORT")
     ap.add_argument("--inbox", default=None, help="markdown file rounds are filed into")
+    ap.add_argument("--as", dest="agent_name", default=os.environ.get("REVIEW_AGENT_NAME", "agent"),
+                    help="name the agent's replies are shown under")
     sub = ap.add_subparsers(dest="cmd", required=True)
     w = sub.add_parser("wait"); w.add_argument("--interval", type=float, default=5.0)
     rc = sub.add_parser("receive"); rc.add_argument("n", type=int)
@@ -131,7 +135,7 @@ def main() -> None:
         call(a.url, f"/api/reviews/{a.n}/status", {"status": "in_progress"})
         print(f"round {a.n}: in progress")
     elif a.cmd == "reply":
-        call(a.url, f"/api/comments/{a.thread}/reply", {"text": text_arg(a.text), "author": "claude"})
+        call(a.url, f"/api/comments/{a.thread}/reply", {"text": text_arg(a.text), "author": a.agent_name, "agent": True})
         print(f"replied to {a.thread}")
     elif a.cmd == "done":
         call(a.url, f"/api/reviews/{a.n}/status", {"status": "addressed", "summary": text_arg(a.summary)})

@@ -12,7 +12,7 @@
   own activity since their last round. Reader ids are never sent to other readers.
 * Comments + rounds: <doc>.review.json. Reader log (page loads, active time, IP, user agent):
   <doc>.readers.json. Both are written only by this server, under a lock, atomically.
-* Admin actions (reply as Claude, change a round's status, read the reader log) are accepted only from
+* Admin actions (reply as the agent, change a round's status, read the reader log) are accepted only from
   this machine (127.0.0.1). The agent side is review_agent.py. Stdlib only, plus nbformat + nbconvert
   for notebooks.
 """
@@ -36,6 +36,7 @@ ROUND_STATUSES = {"submitted", "received", "in_progress", "addressed"}
 MAX_BODY = 1_000_000
 MAX_TEXT = 10_000
 RID_RE = re.compile(r"^[a-f0-9]{16,64}$")
+AGENT_IDS = {"agent", "claude"}   # identity of the review agent; "claude" = files written by older versions
 
 
 def now() -> str:
@@ -78,7 +79,7 @@ def pending_items(data: dict, rid: str | None) -> list[dict]:
         base = {"thread": c["id"], "cell_id": c.get("cell_id"), "cell_excerpt": c.get("cell_excerpt", "")}
 
         def take(who: str | None, at: str | None) -> bool:
-            if not at or not who or who == "claude" or (rid is not None and who != rid):
+            if not at or not who or who in AGENT_IDS or (rid is not None and who != rid):
                 return False
             cut = last.get(who)
             return cut is None or _ts(at) > cut
@@ -110,7 +111,7 @@ def _public(c: dict, rid: str | None) -> dict:
     """A comment as a reader sees it: no reader ids, plus whether it is the reader's own."""
     out = _strip(c)
     out["mine"] = bool(rid) and c.get("author_id") == rid
-    out["replies"] = [_strip(r) for r in c.get("replies", [])]
+    out["replies"] = [_strip(r) | {"agent": r.get("author_id") in AGENT_IDS} for r in c.get("replies", [])]
     return out
 
 
@@ -178,11 +179,11 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n) or b"{}")
 
     def _who(self, body: dict) -> tuple[str, str] | None:
-        """(name, reader id) from the request; admin may act as 'claude'."""
+        """(name, reader id) from the request; admin may act as the review agent (any coding agent)."""
         w = body.get("reviewer") or {}
         name, rid = str(w.get("name", "")).strip()[:80], str(w.get("id", "")).strip().lower()
-        if self.admin and body.get("author") == "claude":
-            return "claude", "claude"
+        if self.admin and (body.get("agent") or body.get("author") == "claude"):
+            return (str(body.get("author") or "agent").strip()[:40] or "agent"), "agent"
         if not name or not RID_RE.match(rid):
             return None
         return name, rid
@@ -250,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(400, str(e))
         who = self._who(body)
         if parts == ["api", "view"]:
-            if who and who[0] != "claude":
+            if who and who[1] not in AGENT_IDS:
                 self._log_view(who[0], who[1], heartbeat=bool(body.get("heartbeat")))
             return self._send(200, "{}")
         with LOCK:
@@ -259,7 +260,7 @@ class Handler(BaseHTTPRequestHandler):
             comments = data.setdefault("comments", [])
             rounds = data.setdefault("rounds", [])
             if parts == ["api", "reviews", "finish"]:
-                if who is None or who[0] == "claude":
+                if who is None or who[1] in AGENT_IDS:
                     return self._err(400, "tell us your name first")
                 items, note = pending_items(data, who[1]), (body.get("note") or "").strip()[:MAX_TEXT]
                 if not items and not note:
@@ -298,10 +299,11 @@ class Handler(BaseHTTPRequestHandler):
                     text = (body.get("text") or "").strip()[:MAX_TEXT]
                     if not text:
                         return self._err(400, "empty reply")
-                    c["replies"].append({"author": who[0], "author_id": who[1], "text": text, "created": now()})
+                    c["replies"].append({"author": who[0], "author_id": who[1], "text": text, "created": now(),
+                                         **({"agent": True} if who[1] in AGENT_IDS else {})})
                 elif action == "resolve":
                     c["resolved"] = bool(body.get("resolved", True))
-                    if who[0] != "claude":
+                    if who[1] not in AGENT_IDS:
                         c["resolved_at"], c["resolved_by"], c["resolved_by_id"] = now(), who[0], who[1]
                 elif action == "edit":
                     if not own:
@@ -317,14 +319,14 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 return self._err(404, "not found")
             self.store.save(data)
-            self._send(200, self._payload(data, who[1] if who and who[0] != "claude" else None))
+            self._send(200, self._payload(data, who[1] if who and who[1] not in AGENT_IDS else None))
 
 
 CSS = r"""
 /* One light theme, always: the notebook HTML (nbconvert "lab" light theme) is white regardless of the
    OS setting, so the review UI must not switch to light-on-dark colors under prefers-color-scheme: dark. */
 :root { color-scheme: light; --rv-accent:#b45309; --rv-bg:#fffbeb; --rv-border:#f3d58a; --rv-ink:#1f1f1f; --rv-ink2:#5c5c5c;
-  --rv-claude:#eef4ff; --rv-claude-b:#b9cff5; --rv-surface:#ffffff; }
+  --rv-agent:#eef4ff; --rv-agent-b:#b9cff5; --rv-surface:#ffffff; }
 html, body { background: var(--rv-surface) !important; color: var(--rv-ink); }
 body { padding-top: 52px !important; }
 #rv-bar, #rv-bar *, .rv-threads, .rv-threads * { color: var(--rv-ink); }
@@ -353,7 +355,7 @@ body { padding-top: 52px !important; }
 .rv-meta { color: var(--rv-ink2); font-size: 11.5px; margin-bottom: 2px; }
 .rv-text { white-space: pre-wrap; }
 .rv-reply { margin: 6px 0 0 14px; padding: 6px 10px; border-radius: 6px; background: rgba(0,0,0,.03); }
-.rv-reply.claude { background: var(--rv-claude); border: 1px solid var(--rv-claude-b); }
+.rv-reply.agent { background: var(--rv-agent); border: 1px solid var(--rv-agent-b); }
 .rv-actions { margin-top: 6px; display: flex; gap: 6px; }
 .rv-form textarea { width: 100%; min-height: 64px; box-sizing: border-box; font: 13px/1.4 system-ui, sans-serif; padding: 6px;
   border: 1px solid var(--rv-border); border-radius: 6px; background: var(--rv-surface); color: var(--rv-ink); }
@@ -366,7 +368,7 @@ body.rv-hide-code .jp-CodeCell .jp-Cell-inputWrapper { display: none; }
 #rv-bar #rv-finish:hover { filter: brightness(1.08); }
 #rv-bar #rv-finish .n { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 6px; border-radius: 9px;
   background: rgba(255,255,255,.25); color: #fff; font-size: 12px; }
-#rv-round { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--rv-claude-b); background: var(--rv-claude); }
+#rv-round { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--rv-agent-b); background: var(--rv-agent); }
 #rv-round:empty { display: none; }
 #rv-round.addressed { border-color: #86efac; background: #f0fdf4; cursor: pointer; }
 #rv-me { font-size: 12px; } #rv-me a { cursor: pointer; text-decoration: underline; }
@@ -496,7 +498,7 @@ JS = r"""
   }
   const mine = c => !!c.mine;   // computed by the server; reader ids are never sent to the page
   function threadHTML(c) {
-    const replies = (c.replies || []).map(r => `<div class="rv-reply ${r.author === "claude" ? "claude" : ""}">
+    const replies = (c.replies || []).map(r => `<div class="rv-reply ${r.agent ? "agent" : ""}">
       <div class="rv-meta">${esc(r.author)} · ${fmt(r.created)}</div><div class="rv-text">${esc(r.text)}</div></div>`).join("");
     return `<div class="rv-thread ${c.resolved ? "resolved" + (sr.checked ? "" : " hidden") : ""}" data-id="${c.id}">
       ${c.quote ? `<div class="rv-quote">${esc(c.quote)}</div>` : ""}
